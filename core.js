@@ -24,7 +24,9 @@ const ENV = (() => {
   const ua = navigator.userAgent;
   const ios = /iPhone|iPad|iPod/.test(ua) || (/Macintosh/.test(ua) && navigator.maxTouchPoints > 1);
   const installed = navigator.standalone === true || matchMedia('(display-mode: standalone)').matches;
-  return { ios, installed, inApp: /KAKAOTALK|NAVER\(|Instagram|FBAN|FBAV|Line\//i.test(ua) };
+  const android = /Android/.test(ua);
+  return { ios, android, installed, inApp: /KAKAOTALK|NAVER\(|Instagram|FBAN|FBAV|Line\//i.test(ua),
+    dev: /iPhone|iPod/.test(ua) ? '아이폰' : ios ? '아이패드' : android ? '휴대폰' : '기기', album: ios ? '사진 앱' : android ? '갤러리' : '사진 폴더', web: ios ? '사파리' : android ? '크롬' : '브라우저' };
 })();
 
 // ---------- 알림·창 ----------
@@ -131,11 +133,48 @@ function dropCanvas(c) { if (c) { c.width = 0; c.height = 0; } }
 async function decode(blob, maxSide) {
   const url = URL.createObjectURL(blob), im = new Image();
   try {
-    await new Promise((ok, no) => { im.onload = ok; im.onerror = () => no(new Error('이 사진을 열지 못했어요')); im.src = url; });
+    await new Promise((ok, no) => { im.onload = ok; im.onerror = () => no(Object.assign(new Error('이 사진을 열지 못했어요'), { photo: true })); im.src = url; });
     if (im.decode) await im.decode().catch(() => {});
     const k = Math.min(1, maxSide / Math.max(im.naturalWidth, im.naturalHeight)), c = newCanvas(Math.max(1, Math.trunc(im.naturalWidth * k)), Math.max(1, Math.trunc(im.naturalHeight * k))), g = c.getContext('2d', { willReadFrequently: true });
     g.imageSmoothingQuality = 'high'; g.fillStyle = '#fff'; g.fillRect(0, 0, c.width, c.height); g.drawImage(im, 0, 0, c.width, c.height); return c;
   } finally { URL.revokeObjectURL(url); im.src = ''; }
+}
+// ---------- 고른 사진 확인 (못 여는 사진은 편집 화면에 들어가기 전에 걸러서 이유를 알려 준다) ----------
+/** 파일 이름이나 type 은 비어 있거나 틀릴 수 있어서, 파일 앞부분을 보고 진짜 형식을 안다 */
+function sniff(u) {
+  const t = (a, b) => String.fromCharCode(...u.subarray(a, b)), at = (...v) => v.every((x, i) => u[i] === x);
+  if (at(0xff, 0xd8, 0xff)) return ['image/jpeg', 'JPG']; if (at(0x89, 0x50, 0x4e, 0x47)) return ['image/png', 'PNG']; if (t(0, 3) === 'GIF') return ['image/gif', 'GIF']; if (t(0, 2) === 'BM') return ['image/bmp', 'BMP'];
+  if (t(0, 4) === 'RIFF' && t(8, 12) === 'WEBP') return ['image/webp', 'WEBP'];
+  if (t(4, 8) === 'ftyp') { const b = t(8, 64); if (/avif|avis/.test(b)) return ['image/avif', 'AVIF']; if (/^(hei[cxms]|hev[cxms]|mif1|msf1)/.test(b) || /hei[cx]/.test(b)) return ['image/heic', 'HEIC']; return ['video/mp4', '동영상']; }
+  if (t(0, 4) === '%PDF') return ['application/pdf', 'PDF']; if (at(0x49, 0x49, 0x2a, 0) || at(0x4d, 0x4d, 0, 0x2a)) return ['image/tiff', 'RAW나 TIFF']; return ['', ''];
+}
+const opens = (blob) => new Promise((ok) => { const u = URL.createObjectURL(blob), im = new Image(), end = (v) => { URL.revokeObjectURL(u); im.src = ''; ok(v); }; im.onload = () => end(im.naturalWidth > 0); im.onerror = () => end(false); im.src = u; });
+/** 고효율 사진(HEIC) → JPG. 크롬·삼성 인터넷·옛 사파리는 HEIC 를 못 열어서 이 폰 안에서 직접 푼다 */
+function unheic(buf) {
+  return new Promise((ok, no) => {
+    const w = new Worker('heif.js'), end = (f, v) => { clearTimeout(t); w.terminate(); f(v); }, t = setTimeout(() => end(no, new Error('timeout')), 90000);
+    w.onerror = () => end(no, new Error('load')); w.onmessage = (e) => (e.data.err ? end(no, new Error(e.data.err)) : end(ok, e.data)); w.postMessage({ buf, maxSide: 4000 }, [buf]);
+  }).then(async (r) => { const c = toCanvas(r), b = await toJpeg(c, 0.95); dropCanvas(c); return b; });
+}
+/** 고른 파일들을 바로 메모리로 읽어 두고(나중에 읽으면 권한이 사라지는 폰이 있다) 쓸 수 있는 사진만 돌려준다 */
+async function readPhotos(list) {
+  const good = [], bad = [];
+  await busy('사진 읽는 중…', async (tell) => {
+    for (const [i, f] of list.entries()) {
+      const no = `${i + 1}/${list.length}`, name = f.name || `${i + 1}번째 사진`; if (list.length > 1) tell(`사진 읽는 중… (${no})`);
+      let buf = null; try { buf = await f.arrayBuffer(); } catch (e) { console.warn(e); }
+      if (!buf || !buf.byteLength) { bad.push([name, 'empty']); continue; }
+      const [type, label] = sniff(new Uint8Array(buf, 0, Math.min(64, buf.byteLength))), b = new Blob([buf], { type: type || f.type });
+      if (await opens(b)) { good.push(b); continue; }
+      if (type !== 'image/heic') { bad.push([name, type && type !== 'image/jpeg' && type !== 'image/png' ? 'kind' : 'broken', label]); continue; }
+      tell(`고효율 사진(HEIC)을 바꾸는 중…${list.length > 1 ? ` (${no})` : ''}`); try { good.push(await unheic(buf)); } catch (e) { console.warn(e); bad.push([name, e.message === 'load' ? 'net' : 'heic']); }
+    }
+  });
+  if (bad.length) await tellBad(bad, good.length); return good;
+}
+function tellBad(bad, left = 0) {
+  const why = { empty: `사진이 비어 있어요. 이 ${ENV.dev}에 아직 내려받지 않은 클라우드 사진일 수 있어요. ${ENV.album}에서 한 번 열어 내려받은 뒤 다시 골라 주세요.`, kind: '이 브라우저가 못 여는 형식이에요. JPG나 PNG 사진으로 골라 주세요.', broken: '파일이 깨졌거나 사진이 아니에요. 다른 사진으로 골라 주세요.', net: '고효율 사진을 바꾸는 기능을 불러오지 못했어요. 인터넷에 연결하고 다시 해 주세요.', heic: '고효율 사진(HEIC)을 바꾸지 못했어요. 「촬영」으로 다시 찍거나, 사진을 크게 띄워 화면을 캡처한 뒤 그 그림을 골라 주세요.' };
+  return sheet(bad.length > 1 ? `사진 ${bad.length}장을 열지 못했어요` : '이 사진을 열지 못했어요', (close) => [[...new Set(bad.map((x) => x[1]))].map((k) => { const of = bad.filter((x) => x[1] === k), kinds = [...new Set(of.map((x) => x[2]).filter(Boolean))]; return h('div', {}, h('p', { class: 'lab' }, of.slice(0, 3).map((x) => x[0]).join(', ') + (of.length > 3 ? ` 외 ${of.length - 3}장` : '') + (k === 'kind' ? ` (${kinds.join(', ')})` : '')), h('p', { class: 'note' }, why[k])); }), left ? h('p', { class: 'note' }, `나머지 ${left}장은 그대로 이어서 할게요.`) : null, h('button', { class: 'btn main wide', onclick: () => close() }, '알겠어요')]);
 }
 function pixels(c) { const d = c.getContext('2d', { willReadFrequently: true }).getImageData(0, 0, c.width, c.height); return { w: c.width, h: c.height, data: d.data.buffer }; }
 function toCanvas(r) { const c = newCanvas(r.w, r.h); c.getContext('2d').putImageData(new ImageData(new Uint8ClampedArray(r.data), r.w, r.h), 0, 0); return c; }
@@ -192,9 +231,8 @@ async function handOver(title, files, tips) {
   const r = await sheet(title, (close) => [
     h('p', { class: 'note' }, `${files.length > 1 ? `사진 ${files.length}장` : files[0].name} · ${kb(total)}`),
     h('ul', { class: 'tips' }, tips.map((t) => h('li', {}, t))),
-    canShare(files)
-      ? h('button', { class: 'btn main wide', id: 'share-now', onclick: async () => { try { await navigator.share({ files }); close(true); } catch (e) { if (e.name !== 'AbortError') toast('공유 창을 열지 못했어요: ' + e.message); } } }, '공유·저장 창 열기')
-      : h('button', { class: 'btn main wide', id: 'download-now', onclick: () => { files.forEach((f, i) => setTimeout(() => { const u = URL.createObjectURL(f), a = h('a', { href: u, download: f.name }); document.body.append(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(u), 60000); }, i * 400)); close(true); } }, '파일로 내려받기'),
+    canShare(files) && h('button', { class: 'btn main wide', id: 'share-now', onclick: async () => { try { await navigator.share({ files }); close(true); } catch (e) { if (e.name !== 'AbortError') toast('공유 창을 열지 못했어요: ' + e.message); } } }, ENV.ios ? '공유·저장 창 열기' : '공유 창 열기'),
+    (!ENV.ios || !canShare(files)) && h('button', { class: 'btn wide' + (canShare(files) ? '' : ' main'), id: 'download-now', onclick: () => { files.forEach((f, i) => setTimeout(() => { const u = URL.createObjectURL(f), a = h('a', { href: u, download: f.name }); document.body.append(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(u), 60000); }, i * 400)); close(true); } }, '파일로 내려받기'),
     h('button', { class: 'btn wide', onclick: () => close(false) }, '닫기'),
   ]);
   return !!r;

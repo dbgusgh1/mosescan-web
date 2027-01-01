@@ -19,12 +19,13 @@ function longPress(el, fn) {
   el.addEventListener('click', (e) => { if (fired) { e.stopImmediatePropagation(); e.preventDefault(); } }, true); el.addEventListener('contextmenu', (e) => { e.preventDefault(); if (!fired) { stop(); fired = true; fn(); } });
 }
 /** 어떤 일이든 실패하면 이유를 보여 준다 */
-const guard = (fn) => async (...a) => { try { return await fn(...a); } catch (e) { console.error(e); toast(e && e.name === 'QuotaExceededError' ? '아이폰 저장 공간이 모자라요. 안 쓰는 문서를 지우거나 내보낸 뒤 다시 해 주세요' : (e && e.message) || '잘 안 됐어요. 다시 해 주세요'); return undefined; } };
+const guard = (fn) => async (...a) => { try { return await fn(...a); } catch (e) { console.error(e); toast(e && e.name === 'QuotaExceededError' ? `${ENV.dev} 저장 공간이 모자라요. 안 쓰는 문서를 지우거나 내보낸 뒤 다시 해 주세요` : (e && e.message) || '잘 안 됐어요. 다시 해 주세요'); return undefined; } };
 
 // ---------- 사진·동영상 받아오기 ----------
 function pick(accept, { multiple, capture } = {}) {
   return new Promise((ok) => { const i = h('input', { type: 'file', accept, multiple, capture, class: 'hide' }); i.addEventListener('change', () => { ok([...i.files]); i.remove(); }); i.addEventListener('cancel', () => { ok([]); i.remove(); }); document.body.append(i); i.click(); });
 }
+const DOWN = [`${ENV.dev}에 저장: 「파일로 내려받기」를 누르면 다운로드 폴더에 들어가요`, '보내기: 공유 창에서 카카오톡·메일 고르기'];
 const takePhoto = () => pick('image/*', { capture: 'environment' });
 const pickPhotos = () => pick('image/*', { multiple: true });
 
@@ -34,7 +35,7 @@ function home() {
   const draw = () => {
     const docs = Store.docsIn(folderId), f = folderId && Store.folder(folderId), left = Store.docs.filter((d) => !d.exported || d.exported < d.updated).length;
     body.replaceChildren(
-      h('header', {}, h('h1', {}, '모세스캔'), h('p', {}, '스캔은 이 아이폰 안에만 저장돼요')),
+      h('header', {}, h('h1', {}, '모세스캔'), h('p', {}, `스캔은 이 ${ENV.dev} 안에만 저장돼요`)),
       banner(left) || '',
       h('h2', { class: 'sec' }, '스캔하기'),
       h('div', { class: 'grid' },
@@ -53,15 +54,19 @@ function home() {
   };
   show('home', body); draw(); history.replaceState({ v: 'home' }, '');
 }
+let installer = null; addEventListener('beforeinstallprompt', (e) => { e.preventDefault(); installer = e; });
 function banner(left) {
-  if (ENV.inApp) return h('div', { class: 'banner' }, h('p', {}, h('b', {}, '사파리에서 열어 주세요. '), '지금은 다른 앱 안의 화면이라 저장한 스캔이 사라질 수 있어요.'));
+  if (ENV.inApp) return h('div', { class: 'banner' }, h('p', {}, h('b', {}, `${ENV.web}에서 열어 주세요. `), '지금은 다른 앱 안의 화면이라 저장한 스캔이 사라질 수 있어요.'));
   if (ENV.ios && !ENV.installed) return h('div', { class: 'banner' }, h('p', {}, h('b', {}, '먼저 홈 화면에 추가해 주세요. '), '사파리 안에서만 쓰면 7일 동안 안 열었을 때 스캔이 지워질 수 있어요.'), h('button', { class: 'btn main', onclick: installHelp }, '추가하는 방법'));
   if (left) return h('div', { class: 'banner soft' }, h('p', {}, `아직 내보내지 않은 문서가 ${left}개 있어요. 중요한 서류는 PDF로도 보관해 주세요.`));
+  if (ENV.android && !ENV.installed) return h('div', { class: 'banner soft' }, h('p', {}, '홈 화면에 추가하면 앱처럼 바로 열 수 있어요.'), h('button', { class: 'btn', onclick: installHelp }, '추가하는 방법'));
   return null;
 }
-const installHelp = () => sheet('홈 화면에 추가하기', (close) => [h('ol', { class: 'steps' }, h('li', {}, '사파리 아래쪽의 ', h('b', {}, '공유'), ' 버튼을 눌러요. 안 보이면 페이지 메뉴(•••) 안에 있어요.'), h('li', {}, '아래로 내려서 ', h('b', {}, '홈 화면에 추가'), '를 눌러요.'), h('li', {}, '「웹 앱으로 열기」가 보이면 켜고 ', h('b', {}, '추가'), '를 눌러요.'), h('li', {}, '이제부터 홈 화면의 모세스캔으로 열어요.')), h('p', { class: 'note' }, '사파리에서 만든 스캔은 홈 화면 앱으로 옮겨 가지 않아요. 추가한 뒤에 스캔을 시작해 주세요.'), h('button', { class: 'btn main wide', onclick: () => close() }, '알겠어요')]);
+const installHelp = () => sheet('홈 화면에 추가하기', (close) => (ENV.ios
+  ? [h('ol', { class: 'steps' }, h('li', {}, '사파리 아래쪽의 ', h('b', {}, '공유'), ' 버튼을 눌러요. 안 보이면 페이지 메뉴(•••) 안에 있어요.'), h('li', {}, '아래로 내려서 ', h('b', {}, '홈 화면에 추가'), '를 눌러요.'), h('li', {}, '「웹 앱으로 열기」가 보이면 켜고 ', h('b', {}, '추가'), '를 눌러요.'), h('li', {}, '이제부터 홈 화면의 모세스캔으로 열어요.')), h('p', { class: 'note' }, '사파리에서 만든 스캔은 홈 화면 앱으로 옮겨 가지 않아요. 추가한 뒤에 스캔을 시작해 주세요.'), h('button', { class: 'btn main wide', onclick: () => close() }, '알겠어요')]
+  : [h('ol', { class: 'steps' }, h('li', {}, '크롬으로 이 화면을 열어요. 화면 왼쪽 위에 ✕가 보이면 오른쪽 위 메뉴(⋮)에서 크롬으로 열 수 있어요.'), h('li', {}, '주소창 오른쪽의 ', h('b', {}, '더보기(⋮)'), '를 눌러요.'), h('li', {}, h('b', {}, '설치 및 바로가기 만들기'), '나 ', h('b', {}, '홈 화면에 추가'), '를 눌러요.'), h('li', {}, h('b', {}, '설치'), '를 눌러요.')), h('div', { class: 'btns' }, h('button', { class: 'btn' + (installer ? '' : ' main'), onclick: () => close() }, '닫기'), installer && h('button', { class: 'btn main', onclick: () => { const e = installer; installer = null; close(); e.prompt(); } }, '지금 설치하기'))]));
 const about = () => sheet('저장과 기능 안내', (close) => [h('ul', { class: 'tips' },
-  ['사진 보정과 글자 읽기는 모두 이 아이폰 안에서 해요. 사진을 인터넷으로 보내지 않아요.', '홈 화면의 모세스캔을 지우거나 사파리 기록·웹사이트 데이터를 지우면 스캔도 함께 지워져요. 중요한 서류는 PDF나 사진으로 내보내 주세요.', '앱 안에서 저장한 스캔은 아이폰 사진 앱에 자동으로 들어가지 않아요. 문서에서 「사진으로 저장」을 눌러 주세요.', '글자 추출은 안드로이드 앱과 다른 방식이라 틀린 글자가 더 나올 수 있어요. 숫자와 이름은 꼭 확인해 주세요.'].map((t) => h('li', {}, t))),
+  [`사진 보정과 글자 읽기는 모두 이 ${ENV.dev} 안에서 해요. 사진을 인터넷으로 보내지 않아요.`, ENV.ios ? '홈 화면의 모세스캔을 지우거나 사파리 기록·웹사이트 데이터를 지우면 스캔도 함께 지워져요. 중요한 서류는 PDF나 사진으로 내보내 주세요.' : `${ENV.web}의 사이트 데이터를 지우면 스캔도 함께 지워져요. 중요한 서류는 PDF나 사진으로 내보내 주세요.`, `앱 안에서 저장한 스캔은 ${ENV.album}에 자동으로 들어가지 않아요. 문서에서 「사진으로 저장」을 눌러 주세요.`, '글자 추출은 안드로이드 앱과 다른 방식이라 틀린 글자가 더 나올 수 있어요. 숫자와 이름은 꼭 확인해 주세요.'].map((t) => h('li', {}, t))),
   h('p', { class: 'note', id: 'offline' }, navigator.serviceWorker && navigator.serviceWorker.controller ? '인터넷이 없어도 열 수 있게 준비됐어요.' : '인터넷 없이 쓰기는 아직 준비 중이에요.'), h('p', { class: 'note' }, `버전 ${APP_VERSION} · `, h('a', { href: 'licenses/README.md', target: '_blank', rel: 'noopener' }, '오픈소스 라이선스')), h('button', { class: 'btn main wide', onclick: () => close() }, '닫기')]);
 async function folderMenu(f, draw) {
   const k = await choose(`폴더 '${f.name}'`, ['이름 바꾸기', '폴더 지우기']);
@@ -89,8 +94,8 @@ function openDoc(id, push = true) {
   const title = h('b'), info = h('small'), grid = h('div', { class: 'pages' });
   const draw = () => { title.textContent = d.name; info.textContent = `${(Store.folder(d.folderId) || {}).name || ''} · ${d.pages.length}장 · ${when(d.updated)}`; grid.replaceChildren(...d.pages.map((p, i) => h('button', { class: 'pg', 'aria-label': `${i + 1}번째 장 편집`, onclick: () => edit({ doc: d, start: i }) }, blobImg(p.out, ''), h('i', {}, String(i + 1))))); };
   const sent = async (ok) => { if (ok) { d.exported = Date.now(); await Store.touch(d, false); } };
-  const pdf = guard(async () => { const k = await choose('PDF 크기', PDF_SIZES.map((s) => s.label)); if (k === null) return; const f = await busy('PDF 만드는 중…', (t) => buildPdf(d, PDF_SIZES[k], t)); await sent(await handOver('PDF 준비됐어요', [f], ['아이폰에 저장: 공유 창에서 「파일에 저장」', '보내기: 카카오톡·메일 고르기'])); });
-  const jpg = guard(async () => { const f = await docJpgs(d); await sent(await handOver('사진 준비됐어요', f, ['사진 앱에 저장: 공유 창에서 「이미지 저장」', '보내기: 카카오톡·메일 고르기'])); });
+  const pdf = guard(async () => { const k = await choose('PDF 크기', PDF_SIZES.map((s) => s.label)); if (k === null) return; const f = await busy('PDF 만드는 중…', (t) => buildPdf(d, PDF_SIZES[k], t)); await sent(await handOver('PDF 준비됐어요', [f], ENV.ios ? [`${ENV.dev}에 저장: 공유 창에서 「파일에 저장」`, '보내기: 카카오톡·메일 고르기'] : DOWN)); });
+  const jpg = guard(async () => { const f = await docJpgs(d); await sent(await handOver('사진 준비됐어요', f, ENV.ios ? ['사진 앱에 저장: 공유 창에서 「이미지 저장」', '보내기: 카카오톡·메일 고르기'] : DOWN)); });
   show('doc', h('main', { class: 'docv' },
     h('header', { class: 'bar' }, iconBtn('back', '뒤로', () => history.back()), h('div', { class: 'tt' }, title, info), iconBtn('more', '더 보기', guard(async () => { const r = await docAction(d, await choose(d.name, ['이름 바꾸기', '다른 폴더로 옮기기', '문서 지우기'])); if (r === 'gone') home(); else if (r) draw(); }))),
     grid,
@@ -110,11 +115,12 @@ const oldPage = (p) => ({ ...newPage(null), ...structuredClone({ quadN: p.quadN,
 const opts = (ep) => ({ filter: ep.filter, shadow: ep.shadow, rotation: ep.rotation, angle: ep.angle, straighten: ep.straighten, bold: ep.bold, clean: ep.clean });
 
 async function edit({ doc = null, blobs = [], start: at = 0, fromVideo = false, draft = true }) {
+  const picked = blobs.length; if (picked) blobs = await readPhotos(blobs); if (picked && !blobs.length) { if (!draft) await Store.clearDraft(); return; }
   const pages = [...(doc ? doc.pages.map(oldPage) : []), ...blobs.map(newPage)]; if (!pages.length) return;
   if (blobs.length && !doc && draft) Store.addDraft(blobs).catch(() => {});
   let idx = 0, res = false, gen = 0, dirty = blobs.length > 0, touched = false, thumbKey = '', need = true, loading = false, disp = null, twist0 = null;
   const ep = () => pages[idx];
-  const title = h('b'), sub = h('small'), act = h('button', { class: 'btn main', id: 'next' }), hint = h('p', { class: 'hint' }, '종이를 자동으로 찾았어요. 동그라미를 끌어서 고칠 수 있어요');
+  const title = h('b'), sub = h('small'), act = h('button', { class: 'btn main', id: 'next' }), hint = h('p', { class: 'hint' });
   const corner = new CornerView((q) => { const e = ep(); e.quadN = ordered(q); e.curved = false; need = touched = dirty = true; clearMarks(); corner.set(disp, e.quadN); });
   const rv = new ResultView({
     added: (k, o) => { ep().hist.push([['add', k, o]]); dirty = true; }, erased: (g) => { ep().hist.push(g.map(([k, o]) => ['del', k, o])); dirty = true; }, baked: () => render(),
@@ -148,7 +154,7 @@ async function edit({ doc = null, blobs = [], start: at = 0, fromVideo = false, 
     tile('auto', '자동 찾기', guard(async () => { const i = idx, r = await busy('테두리 찾는 중…', () => Engine.call('detect')); if (!r || i !== idx) return; const e = ep(); e.auto = e.quadN = r.quadN; e.curved = r.curved; need = dirty = true; clearMarks(); corner.set(disp, e.quadN); if (!r.found) toast('테두리를 못 찾았어요. 모서리를 직접 맞춰 주세요'); }), { size: 'mid' }),
     tile('full', '사진 전체', () => { const e = ep(); e.quadN = FULLQ.slice(); e.curved = false; need = dirty = true; clearMarks(); corner.set(disp, e.quadN); }, { size: 'mid' }),
     tile('all', '모든 장에', () => toAll(), { size: 'mid' }),
-    tile('add', '장 추가', guard(async () => { const b = await askAdd(); if (!b.length) return; if (!doc) Store.addDraft(b).catch(() => {}); const n = pages.length; pages.push(...b.map(newPage)); dirty = true; await go(n); }), { size: 'mid' }),
+    tile('add', '장 추가', guard(async () => { const b = await readPhotos(await askAdd()); if (!b.length) return; if (!doc) Store.addDraft(b).catch(() => {}); const n = pages.length; pages.push(...b.map(newPage)); dirty = true; await go(n); }), { size: 'mid' }),
     tile('trash', '이 장 빼기', guard(async () => { if (pages.length <= 1) { toast('마지막 한 장은 뺄 수 없어요. 뒤로 가기를 누르세요'); return; } if (await confirmSheet('이 장 빼기', `${idx + 1}번째 장을 이 문서에서 뺄까요?`, '빼기', true)) { pages.splice(idx, 1); dirty = true; await go(Math.min(idx, pages.length - 1)); } }), { size: 'mid' })));
   const resBar = h('div', { class: 'pan' }, h('div', { class: 'chips' }, chips), h('div', { class: 'flts' }, fbtn), rotp, bar);
   const prevB = iconBtn('prev', '앞 장', guard(() => idx > 0 && go(idx - 1))), nextB = iconBtn('next', '다음 장', guard(() => idx < pages.length - 1 && go(idx + 1)));
@@ -157,7 +163,7 @@ async function edit({ doc = null, blobs = [], start: at = 0, fromVideo = false, 
   history.pushState({ v: 'edit' }, '');
   view.back = guard(async () => { if (res) { history.pushState({ v: 'edit' }, ''); mode(false); return; } if (dirty) { history.pushState({ v: 'edit' }, ''); if (!await confirmSheet('나가기', '저장하지 않은 것은 사라져요. 나갈까요?', '나가기', true)) return; if (!doc) await Store.clearDraft(); dirty = false; view.back = null; history.back(); return; } if (doc) openDoc(doc.id, false); else home(); });
   act.onclick = guard(async () => {
-    if (loading) return; if (res) { await save(); return; }
+    if (loading) return; if (res) { await save(); return; } if (!disp) { toast('사진이 아직 안 열렸어요'); return; }
     if (fromVideo && touched && pages.length > 1) { touched = false; const k = await confirmSheet('모든 장에 적용할까요?', `같은 영상에서 뽑은 다른 ${pages.length - 1}장에도 지금 맞춘 모서리를 똑같이 적용할까요?`, '모두 적용'); if (k) toAll(); }
     mode(true);
   });
@@ -172,8 +178,12 @@ async function edit({ doc = null, blobs = [], start: at = 0, fromVideo = false, 
   /** 작업자에 사진을 열고(처음이면 종이 찾기) 모서리를 채운다 */
   async function load(e) { const c = await decode(await blobOf(e), 3200), big = Math.max(c.width, c.height), p = pixels(c), r = await Engine.call('open', { ...p, quadN: e.quadN, curved: e.curved }, [p.data]); if (e.quadN === null) e.auto = r.quadN; e.quadN = r.quadN; e.curved = r.curved; return { c, big, r }; }
   async function go(i) {
-    if (i !== idx) touched = false; idx = i; gen++; const my = gen, e = ep(); need = true; loading = true; thumbKey = ''; sub.textContent = `${i + 1} / ${pages.length}장`; prevB.disabled = i === 0; nextB.disabled = i === pages.length - 1; toggles(); filters(); ruler.set(e.angle); ang.textContent = e.angle.toFixed(1) + '°'; rv.ep = e; rv.setTool('none'); syncTools(); rv.clear(); corner.set(null, null); fbtn.forEach((b) => b.box.replaceChildren());
-    try { await busy('사진 살펴보는 중…', async () => { const { c, r } = await load(e); if (my !== gen) { dropCanvas(c); return; } dropCanvas(disp); disp = c.width > 1400 || c.height > 1400 ? await scaled(c, 1400) : c; if (disp !== c) dropCanvas(c); corner.set(disp, e.quadN); hint.textContent = r.found ? '종이를 자동으로 찾았어요. 동그라미를 끌어서 고칠 수 있어요' : '테두리를 못 찾았어요. 동그라미를 끌어서 맞춰 주세요'; }); } finally { loading = false; }
+    if (i !== idx) touched = false; idx = i; gen++; const my = gen, e = ep(); need = true; loading = true; thumbKey = ''; sub.textContent = `${i + 1} / ${pages.length}장`; prevB.disabled = i === 0; nextB.disabled = i === pages.length - 1; toggles(); filters(); ruler.set(e.angle); ang.textContent = e.angle.toFixed(1) + '°'; rv.ep = e; rv.setTool('none'); syncTools(); rv.clear(); corner.set(null, null); dropCanvas(disp); disp = null; hint.textContent = ''; fbtn.forEach((b) => b.box.replaceChildren());
+    try { await busy('사진 살펴보는 중…', async () => { const { c, r } = await load(e); if (my !== gen) { dropCanvas(c); return; } dropCanvas(disp); disp = c.width > 1400 || c.height > 1400 ? await scaled(c, 1400) : c; if (disp !== c) dropCanvas(c); corner.set(disp, e.quadN); hint.textContent = r.found ? '종이를 자동으로 찾았어요. 동그라미를 끌어서 고칠 수 있어요' : '테두리를 못 찾았어요. 동그라미를 끌어서 맞춰 주세요'; }); } catch (err) {
+      if (my !== gen) return; loading = false; if (!err.photo || e.old) { hint.textContent = '사진을 살펴보지 못했어요. 뒤로 갔다가 다시 해 주세요'; throw err; }
+      pages.splice(i, 1); await tellBad([[`${i + 1}번째 사진`, 'broken']], pages.length); if (pages.length) { await go(Math.min(i, pages.length - 1)); return; }
+      dirty = false; if (!doc) await Store.clearDraft(); view.back = null; history.back(); return;
+    } finally { loading = false; }
     if (res && my === gen) render();
   }
   async function scaled(c, side) { const k = side / Math.max(c.width, c.height), t = newCanvas(Math.round(c.width * k), Math.round(c.height * k)), g = t.getContext('2d'); g.imageSmoothingQuality = 'high'; g.drawImage(c, 0, 0, t.width, t.height); return t; }
@@ -201,7 +211,7 @@ async function edit({ doc = null, blobs = [], start: at = 0, fromVideo = false, 
     if (!rv.img) { toast('결과가 나온 뒤에 눌러 주세요'); return; }
     const e = ep(), text = await busy('글자 읽는 중…', async (tell) => { const r = await Engine.call('render', { quadN: e.quadN, curved: e.curved, which: 'full', mosaics: e.mosaics, o: { ...opts(e), filter: e.filter === 'ORIGINAL' ? 'SHARP' : e.filter } }), c = toCanvas(r), g = c.getContext('2d'); g.fillStyle = '#000'; e.masks.forEach((m) => g.fillRect(m.l * c.width, m.t * c.height, (m.r - m.l) * c.width, (m.b - m.t) * c.height)); try { return await Ocr.read(c, tell); } finally { dropCanvas(c); } });
     if (!text) { toast('읽을 글자를 찾지 못했어요'); return; }
-    await sheet('읽은 글자', (close) => { const ta = h('textarea', { rows: 12, 'aria-label': '읽은 글자' }); ta.value = text; return [ta, h('p', { class: 'note' }, '틀린 글자가 있을 수 있어요. 숫자와 이름은 꼭 확인해 주세요. 사진 앱에 저장한 뒤 글자를 길게 눌러 아이폰이 직접 읽게 하는 방법도 있어요.'), h('div', { class: 'btns' }, h('button', { class: 'btn', onclick: () => close() }, '닫기'), navigator.share && h('button', { class: 'btn', onclick: () => navigator.share({ text: ta.value }).catch(() => {}) }, '공유'), h('button', { class: 'btn main', onclick: async () => { try { await navigator.clipboard.writeText(ta.value); } catch (_) { ta.select(); document.execCommand('copy'); } toast('복사했어요'); } }, '복사'))]; });
+    await sheet('읽은 글자', (close) => { const ta = h('textarea', { rows: 12, 'aria-label': '읽은 글자' }); ta.value = text; return [ta, h('p', { class: 'note' }, '틀린 글자가 있을 수 있어요. 숫자와 이름은 꼭 확인해 주세요.' + (ENV.ios ? ` 사진 앱에 저장한 뒤 글자를 길게 눌러 ${ENV.dev}이 직접 읽게 하는 방법도 있어요.`.replace('아이패드이', '아이패드가') : '')), h('div', { class: 'btns' }, h('button', { class: 'btn', onclick: () => close() }, '닫기'), navigator.share && h('button', { class: 'btn', onclick: () => navigator.share({ text: ta.value }).catch(() => {}) }, '공유'), h('button', { class: 'btn main', onclick: async () => { try { await navigator.clipboard.writeText(ta.value); } catch (_) { ta.select(); document.execCommand('copy'); } toast('복사했어요'); } }, '복사'))]; });
   }
   async function save() {
     let name = doc && doc.name, fid = doc && doc.folderId;
@@ -233,7 +243,7 @@ async function edit({ doc = null, blobs = [], start: at = 0, fromVideo = false, 
 async function camera() {
   let stream;
   try { if (!navigator.mediaDevices) throw new Error('no camera'); stream = await navigator.mediaDevices.getUserMedia({ audio: false, video: { facingMode: { ideal: 'environment' }, width: { ideal: 3840 }, height: { ideal: 2160 } } }); } catch (e) {
-    const k = await choose('앱 안 카메라를 열 수 없어요', ['아이폰 카메라로 한 장 찍기', '사진첩에서 여러 장 고르기'], '카메라를 허용하면 이어서 찍을 수 있어요. 아이폰 카메라 앱으로 먼저 여러 장 찍은 뒤 사진첩에서 한꺼번에 골라도 돼요.'); return k === 0 ? takePhoto() : k === 1 ? pickPhotos() : [];
+    const k = await choose('앱 안 카메라를 열 수 없어요', ['기본 카메라로 한 장 찍기', '사진첩에서 여러 장 고르기'], '카메라를 허용하면 이어서 찍을 수 있어요. 카메라 앱으로 먼저 여러 장 찍은 뒤 사진첩에서 한꺼번에 골라도 돼요.'); return k === 0 ? takePhoto() : k === 1 ? pickPhotos() : [];
   }
   return new Promise((done) => {
     const shots = [], v = h('video', { playsinline: true, muted: true, autoplay: true }), lay = h('canvas'), info = h('p', {}, '종이 전체가 보이게 비춰 주세요'), cnt = h('button', { class: 'btn main', onclick: () => end(shots) }, '취소'), small = newCanvas(1, 1), last = h('span', { class: 'last' });
@@ -324,6 +334,8 @@ document.addEventListener('gesturestart', (e) => e.preventDefault());
 (async () => {
   try { await Store.open(); } catch (e) { root.replaceChildren(h('main', { class: 'home' }, h('h1', {}, '모세스캔'), h('p', { class: 'empty' }, '이 브라우저에서는 저장 공간을 쓸 수 없어요. 개인정보 보호 창이면 일반 창에서 열어 주세요.'))); return; }
   home(); Engine.start(); Engine.call('hello').catch((e) => toast(e.message));
+  // 새 판을 다 받으면, 첫 화면에서 쉬고 있을 때만 바로 새 판으로 바꿔 연다
+  if ('serviceWorker' in navigator && navigator.serviceWorker.controller) { let once1 = true; navigator.serviceWorker.addEventListener('controllerchange', () => { if (once1 && view.name === 'home' && !document.querySelector('.sheetbg, .busy, .cam')) { once1 = false; location.reload(); } }); }
   if ('serviceWorker' in navigator && isSecureContext) navigator.serviceWorker.register('sw.js').catch((e) => console.warn(e));
   const d = await Store.drafts().catch(() => []); if (d.length) { const k = await confirmSheet('이어서 할까요?', `저장하지 않은 사진 ${d.length}장이 남아 있어요.`, '이어서 하기', false, '버리기'); if (k) await edit({ blobs: d, draft: false }); else if (k === false) await Store.clearDraft(); }
 })();
