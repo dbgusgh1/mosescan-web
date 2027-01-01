@@ -1,0 +1,16 @@
+{
+  "name": "모세스캔",
+  "short_name": "모세스캔",
+  "description": "서류를 찍어 반듯하고 선명한 PDF로 만드는 스캐너",
+  "lang": "ko",
+  "id": "./",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "background_color": "#ffffff",
+  "theme_color": "#ffffff",
+  "icons": [
+    { "src": "icons/icon-192.png", "sizes": "192x192", "type": "image/png" },
+    { "src": "icons/icon-512.png", "sizes": "512x512", "type": "image/png" }
+  ]
+}
