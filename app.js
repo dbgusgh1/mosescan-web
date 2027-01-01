@@ -35,7 +35,7 @@ function home() {
     const docs = Store.docsIn(folderId), f = folderId && Store.folder(folderId), left = Store.docs.filter((d) => !d.exported || d.exported < d.updated).length;
     body.replaceChildren(
       h('header', {}, h('h1', {}, '모세스캔'), h('p', {}, '스캔은 이 아이폰 안에만 저장돼요')),
-      banner(left),
+      banner(left) || '',
       h('h2', { class: 'sec' }, '스캔하기'),
       h('div', { class: 'grid' },
         tile('camera_w', '촬영', guard(async () => start(await takePhoto())), { dark: true }),
