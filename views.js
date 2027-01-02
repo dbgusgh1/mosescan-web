@@ -14,17 +14,33 @@ class Board {
   destroy() { this.ro.disconnect(); cancelAnimationFrame(this.q); }
 }
 
+/** 화면 맨 가장자리에서 시작한 손가락은 폰의 뒤로 가기 동작에 맡긴다 */
+const fromEdge = (e) => e.pointerType === 'touch' && (e.clientX < 24 || e.clientX > innerWidth - 24);
+/** 옆으로 밀어서 장 넘기기: 손가락 하나의 움직임을 재서 cb(dx, 'move' | 'end' | 'cancel', 속도) 로 알린다 */
+class Swipe {
+  constructor(cb) { this.cb = cb; this.id = null; this.on = false; }
+  down(e) { this.id = e.pointerId; this.x = e.clientX; this.y = e.clientY; this.on = false; this.log = [[e.timeStamp, e.clientX]]; }
+  /** 옆으로 미는 중이면 true */
+  move(e) {
+    if (e.pointerId !== this.id) return false; const dx = e.clientX - this.x, dy = e.clientY - this.y;
+    if (!this.on) { if (Math.abs(dx) < 10 && Math.abs(dy) < 10) return false; if (Math.abs(dx) < Math.abs(dy) * 1.2) { this.id = null; return false; } this.on = true; this.x = e.clientX; this.cb(0, 'move'); return true; }
+    this.log.push([e.timeStamp, e.clientX]); while (this.log.length > 2 && e.timeStamp - this.log[0][0] > 90) this.log.shift(); this.cb(dx, 'move'); return true;
+  }
+  up(e, cancelled) { if (e.pointerId !== this.id) return false; const was = this.on, [t, x] = this.log[0]; this.id = null; this.on = false; if (was) this.cb(e.clientX - this.x, cancelled ? 'cancel' : 'end', (e.clientX - x) / Math.max(1, e.timeStamp - t)); return was; }
+  stop() { const was = this.on; this.id = null; this.on = false; if (was) this.cb(0, 'cancel'); }
+}
+
 /** 네 모서리를 끌어서 맞추는 화면 (+확대경) */
 class CornerView extends Board {
-  constructor(onChange) {
-    super(); this.img = null; this.q4 = null; this.drag = -1; this.onChange = onChange;
+  constructor(onChange, onSwipe) {
+    super(); this.img = null; this.q4 = null; this.drag = -1; this.onChange = onChange; this.sw = new Swipe(onSwipe); this.n = 0;
     const el = this.el; el.setAttribute('role', 'img'); el.setAttribute('aria-label', '종이 모서리 맞추기');
     el.addEventListener('pointerdown', (e) => {
-      if (!this.img || this.drag >= 0) return; const [x, y] = this.xy(e), v = this.pts(); let b = 0; v.forEach((p, i) => { if (Math.hypot(p[0] - x, p[1] - y) < Math.hypot(v[b][0] - x, v[b][1] - y)) b = i; });
-      if (Math.hypot(v[b][0] - x, v[b][1] - y) > 48) return; this.drag = b; this.pid = e.pointerId; this.off = [x - v[b][0], y - v[b][1]]; el.setPointerCapture(e.pointerId); this.redraw();
+      this.n++; if (this.n > 1) { this.sw.stop(); return; } if (!this.img || this.drag >= 0) return; const [x, y] = this.xy(e), v = this.pts(); let b = 0; v.forEach((p, i) => { if (Math.hypot(p[0] - x, p[1] - y) < Math.hypot(v[b][0] - x, v[b][1] - y)) b = i; });
+      if (Math.hypot(v[b][0] - x, v[b][1] - y) > 48) { if (!fromEdge(e)) { this.sw.down(e); el.setPointerCapture(e.pointerId); } return; } this.drag = b; this.pid = e.pointerId; this.off = [x - v[b][0], y - v[b][1]]; el.setPointerCapture(e.pointerId); this.redraw();
     });
-    el.addEventListener('pointermove', (e) => { if (this.drag < 0 || e.pointerId !== this.pid) return; const [x, y] = this.xy(e), d = this.dst; this.q4[this.drag * 2] = lim((x - this.off[0] - d.x) / d.w, 0, 1); this.q4[this.drag * 2 + 1] = lim((y - this.off[1] - d.y) / d.h, 0, 1); this.redraw(); });
-    const up = (e) => { if (this.drag < 0 || e.pointerId !== this.pid) return; this.drag = -1; this.redraw(); this.onChange(this.q4.slice()); };
+    el.addEventListener('pointermove', (e) => { if (this.sw.move(e)) return; if (this.drag < 0 || e.pointerId !== this.pid) return; const [x, y] = this.xy(e), d = this.dst; this.q4[this.drag * 2] = lim((x - this.off[0] - d.x) / d.w, 0, 1); this.q4[this.drag * 2 + 1] = lim((y - this.off[1] - d.y) / d.h, 0, 1); this.redraw(); });
+    const up = (e) => { this.n = Math.max(0, this.n - 1); if (this.sw.up(e, e.type === 'pointercancel')) return; if (this.drag < 0 || e.pointerId !== this.pid) return; this.drag = -1; this.redraw(); this.onChange(this.q4.slice()); };
     el.addEventListener('pointerup', up); el.addEventListener('pointercancel', up);
   }
   set(img, q) { this.img = img; this.q4 = q ? q.slice() : null; this.redraw(); }
@@ -66,21 +82,23 @@ const inBox = (b, x, y, pad) => x >= b.x - pad && x <= b.x + b.w + pad && y >= b
 /** 보정 결과. tool: none | mask | mosaic | pen | text | clean */
 class ResultView extends Board {
   constructor(cb) {
-    super(); this.cb = cb; this.img = null; this.before = null; this.p = 1; this.loop = false; this.ep = null; this.tool = 'none'; this.zoom = 1; this.px = 0; this.py = 0; this.prev = 0; this.ptr = new Map(); this.penC = 'rgba(255,214,0,.4)'; this.mosW = 0.05; this.erW = 0.06; this.twist = false;
+    super(); this.cb = cb; this.img = null; this.before = null; this.p = 1; this.loop = false; this.ep = null; this.tool = 'none'; this.zoom = 1; this.px = 0; this.py = 0; this.prev = 0; this.ptr = new Map(); this.penC = 'rgba(255,214,0,.4)'; this.mosW = 0.05; this.erW = 0.06; this.twist = false; this.wait = []; this.sw = new Swipe((dx, how, v) => cb.swipe(dx, how, v));
     const el = this.el; el.setAttribute('role', 'img'); el.setAttribute('aria-label', '보정 결과');
     el.addEventListener('pointerdown', (e) => this.down(e)); el.addEventListener('pointermove', (e) => this.move(e));
     el.addEventListener('pointerup', (e) => this.up(e, false)); el.addEventListener('pointercancel', (e) => this.up(e, true));
     el.addEventListener('wheel', (e) => { if (!this.img) return; e.preventDefault(); const [x, y] = this.xy(e); this.zoomAt(Math.exp(-e.deltaY / 300), x, y); }, { passive: false });
   }
   setTool(t) { this.tool = t; this.sel = null; this.cur = null; this.redraw(); }
-  clear() { this.stop(); this.img = this.before = null; this.p = 1; this.loop = false; this.resetZoom(); }
+  /** 띠 효과 없이 바로 보여 준다 (펜으로 그린 뒤, 이미 본 장) */
+  showNow(c) { this.stop(); this.img = c; this.before = null; this.p = 1; this.loop = false; this.prev = 0; this.wait = []; this.redraw(); }
+  clear() { this.stop(); this.wait = []; this.img = this.before = null; this.p = 1; this.loop = false; this.resetZoom(); }
   resetZoom() { this.zoom = 1; this.px = this.py = 0; this.sel = null; this.redraw(); }
   stop() { cancelAnimationFrame(this.af); this.af = 0; }
   /** 보정하는 동안: 펴기만 한 그림 위로 띠가 계속 훑는다 */
   scanning(c) { this.stop(); this.before = c; this.img = null; this.loop = true; this.p = 0; if (REDUCE.matches) { this.redraw(); return; } const t0 = performance.now(), f = (t) => { this.p = ((t - t0) / 1100) % 1; this.draw(); this.af = requestAnimationFrame(f); }; this.af = requestAnimationFrame(f); }
   /** 결과 도착: 띠가 한 번 내려가며 새 결과를 드러낸다 */
   reveal(c) {
-    this.stop(); if (!this.loop && this.img) this.before = this.img; this.loop = false; this.img = c; this.prev = 0;
+    this.stop(); this.wait = []; if (!this.loop && this.img) this.before = this.img; this.loop = false; this.img = c; this.prev = 0;
     if (!this.before || REDUCE.matches) { this.before = null; this.p = 1; this.redraw(); return; }
     const t0 = performance.now(), f = (t) => { const k = Math.min(1, (t - t0) / 850); this.p = 1 - (1 - k) ** 2.6; if (k >= 1) { this.p = 1; this.before = null; this.af = 0; } else this.af = requestAnimationFrame(f); this.draw(); }; this.p = 0; this.af = requestAnimationFrame(f);
   }
@@ -100,7 +118,7 @@ class ResultView extends Board {
         g.beginPath(); g.rect(d.x, d.y, d.w, d.h); g.clip(); Marks.draw(g, d, this.ep); g.restore(); g.save();
         if (this.tool === 'text') this.ep.notes.forEach((n) => { const k = Marks.box(g, n, d); this.frame(k, 6, n !== this.sel); if (n === this.sel) this.handle(k.x + k.w + 6, k.y + k.h + 6); });
         if (this.tool === 'mask' && this.sel) { const k = Marks.mask(this.sel, d); this.frame(k, 0, false); this.handle(k.x + k.w, k.y + k.h); }
-        if (this.cur && this.cur.mos) Marks.line(g, this.cur.mos, d);
+        this.wait.forEach((s) => Marks.line(g, s, d)); if (this.cur && this.cur.mos) Marks.line(g, this.cur.mos, d);
         if (this.cur && this.cur.at) { g.strokeStyle = C.accent; g.lineWidth = 2; g.beginPath(); g.arc(...this.cur.at, this.erR(), 0, 7); g.stroke(); }
         if (this.cur && this.cur.box) { const [x0, y0, x1, y1] = this.cur.box; g.fillStyle = 'rgba(229,57,53,.6)'; g.fillRect(x0, y0, x1 - x0, y1 - y0); }
       }
@@ -118,10 +136,14 @@ class ResultView extends Board {
   zoomAt(f, x, y) { const z = lim(this.zoom * f, 1, 6), fx = x - this.W / 2, fy = y - this.H / 2; this.px = (this.px - fx) * (z / this.zoom) + fx; this.py = (this.py - fy) * (z / this.zoom) + fy; this.zoom = z; this.redraw(); }
   two() { const [a, b] = [...this.ptr.values()]; return { x: (a[0] + b[0]) / 2, y: (a[1] + b[1]) / 2, d: Math.hypot(a[0] - b[0], a[1] - b[1]) || 1, a: Math.atan2(b[1] - a[1], b[0] - a[0]) * 180 / Math.PI }; }
   norm(x, y) { const d = this.dst; return [lim((x - d.x) / d.w, 0, 1), lim((y - d.y) / d.h, 0, 1)]; }
+  /** 확대했거나, 도구를 쓰거나, 회전 줄을 열어 둔 동안에는 밀어도 안 넘어간다 */
+  canSwipe(e) { return this.tool === 'none' && this.zoom <= 1.01 && !this.twist && !this.prev && !fromEdge(e); }
   cancel() { const c = this.cur; if (c && c.pen) this.ep.strokes.splice(this.ep.strokes.indexOf(c.pen), 1); this.cur = null; }
   down(e) {
-    if (!this.img || this.p < 1 || this.ptr.size >= 2) return; const [x, y] = this.xy(e); this.el.setPointerCapture(e.pointerId); this.ptr.set(e.pointerId, [x, y]);
-    if (this.ptr.size === 2) { this.cancel(); const t = this.two(); this.pinch = { ...t, a0: t.a, tw: 0, on: false }; this.redraw(); return; }
+    if (this.ptr.size && this.cur && this.cur.only) { this.sw.stop(); return; }
+    if (!this.img || this.p < 1) { if (!this.ptr.size && this.canSwipe(e)) { this.el.setPointerCapture(e.pointerId); this.ptr.set(e.pointerId, this.xy(e)); this.cur = { only: true }; this.sw.down(e); } return; }
+    if (this.ptr.size >= 2) return; const [x, y] = this.xy(e); this.el.setPointerCapture(e.pointerId); this.ptr.set(e.pointerId, [x, y]);
+    if (this.ptr.size === 2) { this.sw.stop(); this.cancel(); const t = this.two(); this.pinch = { ...t, a0: t.a, tw: 0, on: false }; this.redraw(); return; }
     if (this.pinch) return; const ep = this.ep, d = this.dst, [nx, ny] = this.norm(x, y), g = this.g; this.start = [x, y, e.timeStamp]; this.moved = false;
     if (this.tool === 'pen') { const s = { c: this.penC, w: 0.028, p: [nx, ny] }; ep.strokes.push(s); this.cur = { pen: s }; }
     else if (this.tool === 'mosaic') this.cur = { mos: { c: 'rgba(112,119,128,.53)', w: this.mosW, p: [nx, ny] } };
@@ -134,11 +156,11 @@ class ResultView extends Board {
       const s = this.sel && Marks.box(g, this.sel, d);
       if (s && Math.hypot(x - s.x - s.w - 6, y - s.y - s.h - 6) < 26) this.cur = { nsize: this.sel, base: this.sel.s, dist: Math.max(10, Math.hypot(x - s.x, y - s.y)) };
       else { const hit = [...ep.notes].reverse().find((n) => inBox(Marks.box(g, n, d), x, y, 16)); this.cur = { note: hit || null, was: hit && hit === this.sel, off: hit ? [hit.x - nx, hit.y - ny] : null, hadSel: !!this.sel }; if (hit) this.sel = hit; }
-    } else this.cur = { pan: [x, y] };
+    } else { this.cur = { pan: [x, y] }; if (this.canSwipe(e)) this.sw.down(e); }
     this.redraw();
   }
   move(e) {
-    if (!this.ptr.has(e.pointerId)) return; const [x, y] = this.xy(e); this.ptr.set(e.pointerId, [x, y]);
+    if (!this.ptr.has(e.pointerId)) return; const [x, y] = this.xy(e); this.ptr.set(e.pointerId, [x, y]); if (this.sw.move(e)) { this.moved = true; return; }
     if (this.pinch) {
       if (this.ptr.size < 2) return; const t = this.two(), p = this.pinch, f = t.d / p.d;
       if (this.tool === 'text' && this.sel) this.sel.s = lim(this.sel.s * f, 0.012, 0.25);
@@ -146,7 +168,7 @@ class ResultView extends Board {
       else { this.px += t.x - p.x; this.py += t.y - p.y; this.zoomAt(f, t.x, t.y); if (this.twist) { let a = t.a - p.a0; while (a > 180) a -= 360; while (a < -180) a += 360; if (Math.abs(a) > 3) p.on = true; if (p.on) { p.tw = a; this.cb.twist(a, false); } } }
       Object.assign(p, { x: t.x, y: t.y, d: t.d }); this.redraw(); return;
     }
-    const c = this.cur; if (!c) return; const d = this.dst, [nx, ny] = this.norm(x, y); if (Math.hypot(x - this.start[0], y - this.start[1]) > 6) this.moved = true;
+    const c = this.cur; if (!c || c.only) return; const d = this.dst, [nx, ny] = this.norm(x, y); if (Math.hypot(x - this.start[0], y - this.start[1]) > 6) this.moved = true;
     if (c.pen) c.pen.p.push(nx, ny); else if (c.mos) c.mos.p.push(nx, ny); else if (c.at) { c.at = [x, y]; this.erase(x, y); }
     else if (c.box) { c.box[2] = lim(x, d.x, d.x + d.w); c.box[3] = lim(y, d.y, d.y + d.h); }
     else if (c.mv) { const m = c.mv, dx = lim(nx - c.from[0], -m.l, 1 - m.r), dy = lim(ny - c.from[1], -m.t, 1 - m.b); m.l += dx; m.r += dx; m.t += dy; m.b += dy; c.from = [nx, ny]; }
@@ -157,12 +179,12 @@ class ResultView extends Board {
     this.redraw();
   }
   up(e, cancelled) {
-    if (!this.ptr.delete(e.pointerId)) return;
+    if (!this.ptr.delete(e.pointerId)) return; if (this.sw.up(e, cancelled) || (this.cur && this.cur.only)) { this.cur = null; return; }
     if (this.pinch) { if (this.pinch.on) { this.cb.twist(this.pinch.tw, true); this.pinch.on = false; } if (!this.ptr.size) this.pinch = null; this.redraw(); return; }
     const c = this.cur, ep = this.ep; this.cur = null; if (!c) return; if (cancelled) { this.cur = c; this.cancel(); this.redraw(); return; }
     const d = this.dst;
     if (c.pen) this.cb.added('strokes', c.pen);
-    else if (c.mos) { ep.mosaics.push(c.mos); this.cb.added('mosaics', c.mos); this.cb.baked(); }
+    else if (c.mos) { ep.mosaics.push(c.mos); this.wait.push(c.mos); this.cb.added('mosaics', c.mos); this.cb.baked(); }
     else if (c.at) { if (c.gone.length) { this.cb.erased(c.gone); if (c.baked) this.cb.baked(); } }
     else if (c.box) { const [a, b, x, y] = c.box, m = { l: (Math.min(a, x) - d.x) / d.w, t: (Math.min(b, y) - d.y) / d.h, r: (Math.max(a, x) - d.x) / d.w, b: (Math.max(b, y) - d.y) / d.h }; if (m.r - m.l > 0.01 && m.b - m.t > 0.005) { ep.masks.push(m); this.sel = m; this.cb.added('masks', m); } }
     else if ('note' in c && !this.moved) { if (c.note) { if (c.was) this.cb.noteTap(c.note); } else if (c.hadSel) this.sel = null; else this.cb.textAt(...this.norm(...this.start)); }

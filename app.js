@@ -118,12 +118,12 @@ async function edit({ doc = null, blobs = [], start: at = 0, fromVideo = false, 
   const picked = blobs.length; if (picked) blobs = await readPhotos(blobs); if (picked && !blobs.length) { if (!draft) await Store.clearDraft(); return; }
   const pages = [...(doc ? doc.pages.map(oldPage) : []), ...blobs.map(newPage)]; if (!pages.length) return;
   if (blobs.length && !doc && draft) Store.addDraft(blobs).catch(() => {});
-  let idx = 0, res = false, gen = 0, dirty = blobs.length > 0, touched = false, thumbKey = '', need = true, loading = false, disp = null, twist0 = null;
+  let idx = 0, res = false, gen = 0, dirty = blobs.length > 0, touched = false, thumbKey = '', need = true, loading = false, disp = null, twist0 = null, nav = 0, sliding = false, opening = Promise.resolve(); const keeps = [];
   const ep = () => pages[idx];
   const title = h('b'), sub = h('small'), act = h('button', { class: 'btn main', id: 'next' }), hint = h('p', { class: 'hint' });
-  const corner = new CornerView((q) => { const e = ep(); e.quadN = ordered(q); e.curved = false; need = touched = dirty = true; clearMarks(); corner.set(disp, e.quadN); });
+  const corner = new CornerView((q) => { const e = ep(); e.quadN = ordered(q); e.curved = false; need = touched = dirty = true; clearMarks(); corner.set(disp, e.quadN); }, (dx, how, v) => swipe(dx, how, v));
   const rv = new ResultView({
-    added: (k, o) => { ep().hist.push([['add', k, o]]); dirty = true; }, erased: (g) => { ep().hist.push(g.map(([k, o]) => ['del', k, o])); dirty = true; }, baked: () => render(),
+    added: (k, o) => { ep().hist.push([['add', k, o]]); dirty = true; }, erased: (g) => { ep().hist.push(g.map(([k, o]) => ['del', k, o])); dirty = true; }, baked: () => render({ instant: true }), swipe: (dx, how, v) => swipe(dx, how, v),
     noteTap: (n) => note(n), textAt: (x, y) => note(null, x, y),
     twist: (d, end) => { if (twist0 === null) twist0 = ep().angle; const a = lim(Math.round((twist0 + d) * 10) / 10, -45, 45); ruler.set(a); ang.textContent = a.toFixed(1) + '°'; rv.prev = a - ep().angle; rv.redraw(); if (end) { twist0 = null; setAngle(a); } },
   });
@@ -151,7 +151,7 @@ async function edit({ doc = null, blobs = [], start: at = 0, fromVideo = false, 
     tool(null, 'undo', '되돌리기', undo),
     tool(null, 'all', '모든 장에', () => { const e = ep(); pages.forEach((o) => Object.assign(o, { filter: e.filter, shadow: e.shadow, straighten: e.straighten, bold: e.bold, clean: e.clean })); dirty = true; toast(`모든 장을 '${FILTERS.find((f) => f[0] === e.filter)[1]}'로 맞췄어요`); }));
   const cropBar = h('div', { class: 'pan' }, h('div', { class: 'grid five' },
-    tile('auto', '자동 찾기', guard(async () => { const i = idx, r = await busy('테두리 찾는 중…', () => Engine.call('detect')); if (!r || i !== idx) return; const e = ep(); e.auto = e.quadN = r.quadN; e.curved = r.curved; need = dirty = true; clearMarks(); corner.set(disp, e.quadN); if (!r.found) toast('테두리를 못 찾았어요. 모서리를 직접 맞춰 주세요'); }), { size: 'mid' }),
+    tile('auto', '자동 찾기', guard(async () => { const i = idx; if (loading) await opening.catch(() => {}); const r = await busy('테두리 찾는 중…', () => Engine.call('detect')); if (!r || i !== idx) return; const e = ep(); e.auto = e.quadN = r.quadN; e.curved = r.curved; need = dirty = true; clearMarks(); corner.set(disp, e.quadN); if (!r.found) toast('테두리를 못 찾았어요. 모서리를 직접 맞춰 주세요'); }), { size: 'mid' }),
     tile('full', '사진 전체', () => { const e = ep(); e.quadN = FULLQ.slice(); e.curved = false; need = dirty = true; clearMarks(); corner.set(disp, e.quadN); }, { size: 'mid' }),
     tile('all', '모든 장에', () => toAll(), { size: 'mid' }),
     tile('add', '장 추가', guard(async () => { const b = await readPhotos(await askAdd()); if (!b.length) return; if (!doc) Store.addDraft(b).catch(() => {}); const n = pages.length; pages.push(...b.map(newPage)); dirty = true; await go(n); }), { size: 'mid' }),
@@ -159,42 +159,67 @@ async function edit({ doc = null, blobs = [], start: at = 0, fromVideo = false, 
   const resBar = h('div', { class: 'pan' }, h('div', { class: 'chips' }, chips), h('div', { class: 'flts' }, fbtn), rotp, bar);
   const prevB = iconBtn('prev', '앞 장', guard(() => idx > 0 && go(idx - 1))), nextB = iconBtn('next', '다음 장', guard(() => idx < pages.length - 1 && go(idx + 1)));
   const stage = h('div', { class: 'stage' }, corner.el, rv.el);
-  show('edit', h('main', { class: 'edit' }, h('header', { class: 'bar' }, iconBtn('back', '뒤로', () => { if (res) mode(false); else history.back(); }), h('div', { class: 'tt' }, title, sub), prevB, nextB, act), stage, hint, cropBar, resBar), () => { rv.stop(); [corner, rv, ruler].forEach((b) => b.destroy()); dropCanvas(disp); gen++; Engine.call('close').catch(() => {}); });
+  show('edit', h('main', { class: 'edit' }, h('header', { class: 'bar' }, iconBtn('back', '뒤로', () => { if (res) mode(false); else history.back(); }), h('div', { class: 'tt' }, title, sub), prevB, nextB, act), stage, hint, cropBar, resBar), () => { rv.stop(); [corner, rv, ruler].forEach((b) => b.destroy()); dropCanvas(disp); gen++; nav++; keeps.forEach((e) => { if (e.view) dropCanvas(e.view.c); }); Engine.call('close').catch(() => {}); });
   history.pushState({ v: 'edit' }, '');
   view.back = guard(async () => { if (res) { history.pushState({ v: 'edit' }, ''); mode(false); return; } if (dirty) { history.pushState({ v: 'edit' }, ''); if (!await confirmSheet('나가기', '저장하지 않은 것은 사라져요. 나갈까요?', '나가기', true)) return; if (!doc) await Store.clearDraft(); dirty = false; view.back = null; history.back(); return; } if (doc) openDoc(doc.id, false); else home(); });
   act.onclick = guard(async () => {
-    if (loading) return; if (res) { await save(); return; } if (!disp) { toast('사진이 아직 안 열렸어요'); return; }
+    if (loading) await opening.catch(() => {}); if (res) { await save(); return; } if (!disp) { toast('사진이 아직 안 열렸어요'); return; }
     if (fromVideo && touched && pages.length > 1) { touched = false; const k = await confirmSheet('모든 장에 적용할까요?', `같은 영상에서 뽑은 다른 ${pages.length - 1}장에도 지금 맞춘 모서리를 똑같이 적용할까요?`, '모두 적용'); if (k) toAll(); }
     mode(true);
   });
 
   function toAll() { if (pages.length <= 1) { toast('한 장뿐이에요'); return; } const q = ep().quadN; if (!q) return; pages.forEach((o) => { if (o === ep()) return; Object.assign(o, { quadN: q.slice(), curved: false, masks: [], strokes: [], notes: [], mosaics: [], hist: [] }); }); touched = false; dirty = true; toast(`다른 ${pages.length - 1}장에도 같은 모서리를 적용했어요`); }
   function clearMarks() { const e = ep(); if (e.masks.length + e.strokes.length + e.notes.length + e.mosaics.length === 0) { e.hist = []; return; } Object.assign(e, { masks: [], strokes: [], notes: [], mosaics: [], hist: [] }); rv.sel = null; rv.redraw(); toast('모양이 바뀌어서 가리기·형광펜·글자를 지웠어요. 다시 넣어 주세요'); }
-  function setAngle(a) { if (a === ep().angle) { rv.prev = 0; rv.redraw(); return; } ep().angle = a; dirty = true; need = false; clearMarks(); render(true); }
-  function undo() { const e = ep(), last = e.hist.pop(); if (!last) { toast('되돌릴 게 없어요'); return; } let baked = false; last.forEach(([t, k, o]) => { if (t === 'add') e[k] = e[k].filter((x) => x !== o); else e[k].push(o); if (k === 'mosaics') baked = true; }); rv.sel = null; rv.redraw(); if (baked) render(); }
-  function mode(r) { res = r; stage.dataset.mode = r ? 'res' : 'crop'; corner.el.hidden = r; rv.el.hidden = !r; cropBar.hidden = hint.hidden = r; resBar.hidden = !r; title.textContent = r ? '결과 확인' : '모서리 맞추기'; act.textContent = r ? '저장' : '다음'; if (!r) { rv.setTool('none'); syncTools(); corner.fitSize(); } else { rv.fitSize(); render(); } }
+  function setAngle(a) { if (a === ep().angle) { rv.prev = 0; rv.redraw(); return; } ep().angle = a; dirty = true; need = false; clearMarks(); render({ hold: true }); }
+  function undo() { const e = ep(), last = e.hist.pop(); if (!last) { toast('되돌릴 게 없어요'); return; } let baked = false; last.forEach(([t, k, o]) => { if (t === 'add') e[k] = e[k].filter((x) => x !== o); else e[k].push(o); if (k === 'mosaics') baked = true; }); rv.sel = null; rv.redraw(); if (baked) render({ instant: true }); }
+  function mode(r) { res = r; stage.dataset.mode = r ? 'res' : 'crop'; corner.el.hidden = r; rv.el.hidden = !r; cropBar.hidden = hint.hidden = r; resBar.hidden = !r; title.textContent = r ? '결과 확인' : '모서리 맞추기'; act.textContent = r ? '저장' : '다음'; if (!r) { rv.setTool('none'); syncTools(); corner.fitSize(); } else { rv.fitSize(); if (!loading && kept(ep())) { gen++; showKept(ep()); } else render(); } }
 
   const blobOf = async (e) => { const b = e.blob || await Store.file(e.old.src); if (!b) throw new Error('원본 사진이 없어요'); return b; };
   /** 작업자에 사진을 열고(처음이면 종이 찾기) 모서리를 채운다 */
-  async function load(e) { const c = await decode(await blobOf(e), 3200), big = Math.max(c.width, c.height), p = pixels(c), r = await Engine.call('open', { ...p, quadN: e.quadN, curved: e.curved }, [p.data]); if (e.quadN === null) e.auto = r.quadN; e.quadN = r.quadN; e.curved = r.curved; return { c, big, r }; }
+  async function load(e, stale) {
+    const c = await decode(await blobOf(e), 3200); if (stale && stale()) { dropCanvas(c); return {}; } const p = pixels(c), q = e.quadN, r = await Engine.call('open', { ...p, quadN: q, curved: e.curved }, [p.data]);
+    if (q === null) e.auto = r.quadN; if (e.quadN === q) { e.quadN = r.quadN; e.curved = r.curved; } return { c, r };
+  }
   async function go(i) {
-    if (i !== idx) touched = false; idx = i; gen++; const my = gen, e = ep(); need = true; loading = true; thumbKey = ''; sub.textContent = `${i + 1} / ${pages.length}장`; prevB.disabled = i === 0; nextB.disabled = i === pages.length - 1; toggles(); filters(); ruler.set(e.angle); ang.textContent = e.angle.toFixed(1) + '°'; rv.ep = e; rv.setTool('none'); syncTools(); rv.clear(); corner.set(null, null); dropCanvas(disp); disp = null; hint.textContent = ''; fbtn.forEach((b) => b.box.replaceChildren());
-    try { await busy('사진 살펴보는 중…', async () => { const { c, r } = await load(e); if (my !== gen) { dropCanvas(c); return; } dropCanvas(disp); disp = c.width > 1400 || c.height > 1400 ? await scaled(c, 1400) : c; if (disp !== c) dropCanvas(c); corner.set(disp, e.quadN); hint.textContent = r.found ? '종이를 자동으로 찾았어요. 동그라미를 끌어서 고칠 수 있어요' : '테두리를 못 찾았어요. 동그라미를 끌어서 맞춰 주세요'; }); } catch (err) {
-      if (my !== gen) return; loading = false; if (!err.photo || e.old) { hint.textContent = '사진을 살펴보지 못했어요. 뒤로 갔다가 다시 해 주세요'; throw err; }
+    if (i !== idx) touched = false; idx = i; gen++; const my = ++nav, e = ep(), seen = () => my === nav; need = true; loading = true; thumbKey = ''; sub.textContent = `${i + 1} / ${pages.length}장`; prevB.disabled = i === 0; nextB.disabled = i === pages.length - 1; toggles(); filters(); ruler.set(e.angle); ang.textContent = e.angle.toFixed(1) + '°'; rv.ep = e; rv.setTool('none'); syncTools(); rv.clear(); corner.set(null, null); dropCanvas(disp); disp = null; hint.textContent = ''; fbtn.forEach((b) => b.box.replaceChildren());
+    const hit = res && kept(e); if (hit) showKept(e);
+    const work = async () => { const { c, r } = await load(e, () => !seen()); if (!c) return; if (!seen()) { dropCanvas(c); return; } disp = c.width > 1400 || c.height > 1400 ? await scaled(c, 1400) : c; if (disp !== c) dropCanvas(c); corner.set(disp, e.quadN); hint.textContent = r.found ? '종이를 자동으로 찾았어요. 동그라미를 끌어서 고칠 수 있어요' : '테두리를 못 찾았어요. 동그라미를 끌어서 맞춰 주세요'; };
+    // 이미 본 장은 결과를 바로 보여 주고, 원본은 뒤에서 연다
+    opening = hit ? work() : busy('사진 살펴보는 중…', work);
+    try { await opening; } catch (err) {
+      if (!seen()) return; loading = false; if (!err.photo || e.old) { hint.textContent = '사진을 살펴보지 못했어요. 뒤로 갔다가 다시 해 주세요'; throw err; }
       pages.splice(i, 1); await tellBad([[`${i + 1}번째 사진`, 'broken']], pages.length); if (pages.length) { await go(Math.min(i, pages.length - 1)); return; }
       dirty = false; if (!doc) await Store.clearDraft(); view.back = null; history.back(); return;
-    } finally { loading = false; }
-    if (res && my === gen) render();
+    } finally { if (seen()) loading = false; }
+    if (!res || !seen()) return; if (!hit) render({ instant: !!e.view }); else if (e.view && !e.view.th) { const g = gen; thumbs(e, () => g !== gen).catch(() => {}); }
+  }
+
+  // ---------- 이미 본 장의 결과 그림 (메모리를 아끼려고 몇 장만 들고 있는다) ----------
+  const viewKey = (e) => JSON.stringify([e.quadN, e.curved, opts(e), e.mosaics]), kept = (e) => !!(e.view && e.view.c && e.view.key === viewKey(e));
+  function keep(e, c, key) { const i = keeps.indexOf(e); if (i >= 0) keeps.splice(i, 1); keeps.push(e); e.view = { c, key, th: null }; while (keeps.length > 5) { const o = keeps.shift(); dropCanvas(o.view.c); if (o.view.th) Object.values(o.view.th).forEach(dropCanvas); o.view.c = o.view.th = null; } }
+  function showKept(e) { need = false; rv.showNow(e.view.c); if (e.view.th) { thumbKey = thKey(e); putThumbs(e.view.th); } }
+  const thKey = (e) => JSON.stringify([idx, e.quadN, { ...opts(e), filter: 0 }]), putThumbs = (t) => fbtn.forEach((b) => b.box.replaceChildren(t[b.k]));
+
+  // ---------- 옆으로 밀어서 장 넘기기 ----------
+  function swipe(dx, how, v) {
+    if (sliding || pages.length < 2) return; const el = (res ? rv : corner).el, W = stage.clientWidth, to = idx + (dx < 0 ? 1 : -1), can = to >= 0 && to < pages.length, set = (x, ms) => { el.style.transition = ms ? `transform ${ms}ms ease-out` : 'none'; el.style.transform = x ? `translateX(${x}px)` : ''; };
+    if (how === 'move') { set(can ? dx : dx * 0.25); return; }
+    if (how !== 'end' || !can || !(Math.abs(dx) > W * 0.22 || (Math.abs(v) > 0.45 && Math.abs(dx) > 24 && v * dx > 0))) { set(0, REDUCE.matches ? 0 : 180); return; }
+    const d = dx < 0 ? -1 : 1, quick = REDUCE.matches; sliding = true; set(d * W, quick ? 0 : 150);
+    setTimeout(() => { guard(go)(to); set(quick ? 0 : -d * W * 0.3); el.getBoundingClientRect(); set(0, quick ? 0 : 200); sliding = false; }, quick ? 0 : 150);
   }
   async function scaled(c, side) { const k = side / Math.max(c.width, c.height), t = newCanvas(Math.round(c.width * k), Math.round(c.height * k)), g = t.getContext('2d'); g.imageSmoothingQuality = 'high'; g.drawImage(c, 0, 0, t.width, t.height); return t; }
 
-  const render = guard(async (keep) => {
-    if (!res || !ep().quadN) return; if (!keep) rv.prev = 0; const my = ++gen, e = ep(), stale = () => my !== gen, base = { quadN: e.quadN, curved: e.curved, o: opts(e) }, scan = need || !rv.img; need = false;
+  /** instant: 띠 효과 없이 바로 바꿔 보여 준다 (펜으로 그리거나 지운 뒤, 이미 본 장) */
+  const render = guard(async ({ hold = false, instant = false } = {}) => {
+    if (!res || !ep().quadN) return; if (!hold) rv.prev = 0; const my = ++gen, e = ep(), stale = () => my !== gen; if (loading) { await opening.catch(() => {}); if (stale()) return; }
+    const base = { quadN: e.quadN, curved: e.curved, o: opts(e) }, key = viewKey(e), scan = !instant && (need || !rv.img); need = false;
     if (scan) Engine.call('render', { ...base, which: 'flat' }, [], stale).then((r) => { if (r && !stale()) rv.scanning(toCanvas(r)); }).catch(() => {});
-    const r = await Engine.call('render', { ...base, which: 'small', mosaics: e.mosaics }, [], stale); if (!r || stale()) return; const old = rv.before; rv.reveal(toCanvas(r)); if (old && old !== rv.before) dropCanvas(old);
-    const key = JSON.stringify([idx, e.quadN, { ...opts(e), filter: 0 }]); if (key === thumbKey) return;
-    const t = await Engine.call('thumbs', { ...base, filters: FILTERS.map((f) => f[0]) }, [], stale); if (!t || stale()) return; thumbKey = key; fbtn.forEach((b) => b.box.replaceChildren(toCanvas(t[b.k])));
+    const r = await Engine.call('render', { ...base, which: 'small', mosaics: e.mosaics }, [], stale); if (!r || stale()) return; const c = toCanvas(r), old = e.view; if (instant) rv.showNow(c); else rv.reveal(c); keep(e, c, key);
+    if (thKey(e) === thumbKey) { if (old) e.view.th = old.th; return; } await thumbs(e, stale);
   });
+  /** 필터 단추의 작은 그림 */
+  async function thumbs(e, stale) { const v = e.view, t = await Engine.call('thumbs', { quadN: e.quadN, curved: e.curved, o: opts(e), filters: FILTERS.map((f) => f[0]) }, [], stale); if (!t || stale()) return; thumbKey = thKey(e); const th = Object.fromEntries(FILTERS.map(([k]) => [k, toCanvas(t[k])])); if (v && v.c) v.th = th; putThumbs(th); }
 
   async function note(n, x, y) {
     let s = n ? n.s : TSIZE[1][1], c = n ? n.c : TCOLOR[0][1];
@@ -209,7 +234,7 @@ async function edit({ doc = null, blobs = [], start: at = 0, fromVideo = false, 
   }
   async function extract() {
     if (!rv.img) { toast('결과가 나온 뒤에 눌러 주세요'); return; }
-    const e = ep(), text = await busy('글자 읽는 중…', async (tell) => { const r = await Engine.call('render', { quadN: e.quadN, curved: e.curved, which: 'full', mosaics: e.mosaics, o: { ...opts(e), filter: e.filter === 'ORIGINAL' ? 'SHARP' : e.filter } }), c = toCanvas(r), g = c.getContext('2d'); g.fillStyle = '#000'; e.masks.forEach((m) => g.fillRect(m.l * c.width, m.t * c.height, (m.r - m.l) * c.width, (m.b - m.t) * c.height)); try { return await Ocr.read(c, tell); } finally { dropCanvas(c); } });
+    const e = ep(), text = await busy('글자 읽는 중…', async (tell) => { if (loading) await opening.catch(() => {}); const r = await Engine.call('render', { quadN: e.quadN, curved: e.curved, which: 'full', mosaics: e.mosaics, o: { ...opts(e), filter: e.filter === 'ORIGINAL' ? 'SHARP' : e.filter } }), c = toCanvas(r), g = c.getContext('2d'); g.fillStyle = '#000'; e.masks.forEach((m) => g.fillRect(m.l * c.width, m.t * c.height, (m.r - m.l) * c.width, (m.b - m.t) * c.height)); try { return await Ocr.read(c, tell); } finally { dropCanvas(c); } });
     if (!text) { toast('읽을 글자를 찾지 못했어요'); return; }
     await sheet('읽은 글자', (close) => { const ta = h('textarea', { rows: 12, 'aria-label': '읽은 글자' }); ta.value = text; return [ta, h('p', { class: 'note' }, '틀린 글자가 있을 수 있어요. 숫자와 이름은 꼭 확인해 주세요.' + (ENV.ios ? ` 사진 앱에 저장한 뒤 글자를 길게 눌러 ${ENV.dev}이 직접 읽게 하는 방법도 있어요.`.replace('아이패드이', '아이패드가') : '')), h('div', { class: 'btns' }, h('button', { class: 'btn', onclick: () => close() }, '닫기'), navigator.share && h('button', { class: 'btn', onclick: () => navigator.share({ text: ta.value }).catch(() => {}) }, '공유'), h('button', { class: 'btn main', onclick: async () => { try { await navigator.clipboard.writeText(ta.value); } catch (_) { ta.select(); document.execCommand('copy'); } toast('복사했어요'); } }, '복사'))]; });
   }

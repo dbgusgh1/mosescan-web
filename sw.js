@@ -4,7 +4,7 @@ importScripts('version.js');
 const APP = 'mosescan-app-' + self.APP_VERSION;
 /* 큰 라이브러리는 앱을 고쳐도 다시 받지 않게 따로 담는다. 라이브러리를 바꾸면 이름을 올린다. */
 const LIB = 'mosescan-lib-opencv4.12-tesseract7';
-const APP_FILES = ['./', 'index.html', 'app.css', 'version.js', 'icons.js', 'core.js', 'views.js', 'app.js', 'engine.js', 'worker.js', 'heif.js', 'manifest.webmanifest', 'icons/icon-180.png', 'icons/icon-192.png', 'icons/icon-512.png', 'licenses/README.md'];
+const APP_FILES = ['./', 'index.html', 'app.css', 'version.js', 'icons.js', 'core.js', 'views.js', 'app.js', 'engine.js', 'worker.js', 'heif.js', 'manifest.webmanifest', 'icons/baby-180.png', 'icons/baby-192.png', 'icons/baby-512.png', 'icons/baby-maskable-512.png', 'licenses/README.md'];
 const MUST = ['vendor/opencv/opencv.js'];
 const OCR = ['vendor/heif/libheif-bundle.js', 'vendor/tesseract/tesseract.min.js', 'vendor/tesseract/worker.min.js', 'vendor/tesseract/lang/kor.traineddata.gz', 'vendor/tesseract/lang/eng.traineddata.gz'];
 /* 글자 읽기 엔진은 폰 성능에 맞는 것 하나만 담는다 (worker.min.js 가 고르는 순서와 같게) */
