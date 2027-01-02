@@ -264,6 +264,9 @@ async function edit({ doc = null, blobs = [], start: at = 0, fromVideo = false, 
   view.rv = rv; mode(false); await guard(go)(lim(at, 0, pages.length - 1));
 }
 
+/** 장면을 견줄 만한 크기(긴 변 1920 이하)로 꺼낸다 */
+function grab(v) { const w = v.videoWidth || v.width, ht = v.videoHeight || v.height, k = Math.min(1, 1920 / Math.max(w, ht)), c = newCanvas(Math.round(w * k), Math.round(ht * k)); c.getContext('2d', { willReadFrequently: true }).drawImage(v, 0, 0, c.width, c.height); const p = pixels(c); dropCanvas(c); return p; }
+
 // ======================= 여러 장 이어 찍기 (앱 안 카메라) =======================
 async function camera() {
   let stream;
@@ -272,11 +275,11 @@ async function camera() {
   }
   return new Promise((done) => {
     const shots = [], v = h('video', { playsinline: true, muted: true, autoplay: true }), lay = h('canvas'), info = h('p', {}, '종이 전체가 보이게 비춰 주세요'), cnt = h('button', { class: 'btn main', onclick: () => end(shots) }, '취소'), small = newCanvas(1, 1), last = h('span', { class: 'last' });
-    let on = true, auto = true, steady = 0, q = null, shooting = false; v.muted = true; v.srcObject = stream;
+    let on = true, auto = true, steady = 0, q = null, shooting = false, other = true, moved = false, tries = 0, rest = 0, next = 0; v.muted = true; v.srcObject = stream;
     const end = (r) => { if (!on) return; on = false; stream.getTracks().forEach((t) => t.stop()); v.srcObject = null; box.remove(); done(r); };
     const shot = guard(async () => {
       if (shooting || !v.videoWidth) return; shooting = true; steady = 0; box.classList.add('flash'); setTimeout(() => box.classList.remove('flash'), 180);
-      try { const c = newCanvas(v.videoWidth, v.videoHeight); c.getContext('2d').drawImage(v, 0, 0); const b = await toJpeg(c, 0.95); dropCanvas(c); shots.push(b); await Engine.call('liveShot'); cnt.textContent = `${shots.length}장 완료`; last.textContent = String(shots.length); info.textContent = '다음 장으로 넘겨 주세요'; } finally { shooting = false; }
+      try { const c = newCanvas(v.videoWidth, v.videoHeight); c.getContext('2d').drawImage(v, 0, 0); const p = grab(c), b = await toJpeg(c, 0.95); dropCanvas(c); shots.push(b); await Engine.call('liveShot', p, [p.data]); other = moved = false; tries = rest = 0; cnt.textContent = `${shots.length}장 완료`; last.textContent = String(shots.length); info.textContent = '다음 장으로 넘겨 주세요'; } finally { shooting = false; }
     });
     const ab = h('button', { class: 'chip', 'aria-pressed': 'true', onclick: () => { auto = !auto; steady = 0; ab.setAttribute('aria-pressed', String(auto)); } }, '자동 촬영');
     const box = h('div', { class: 'cam', role: 'dialog', 'aria-label': '여러 장 촬영' }, h('div', { class: 'vf' }, v, lay), h('div', { class: 'ctop' }, ab, info), h('div', { class: 'cbot' }, last, h('button', { class: 'shut', 'aria-label': '찍기', onclick: shot }), cnt));
@@ -287,8 +290,12 @@ async function camera() {
         await wait(160); if (!on || !v.videoWidth || shooting || document.hidden) continue;
         const k = 640 / Math.max(v.videoWidth, v.videoHeight); small.width = Math.round(v.videoWidth * k); small.height = Math.round(v.videoHeight * k); small.getContext('2d', { willReadFrequently: true }).drawImage(v, 0, 0, small.width, small.height); const p = pixels(small);
         const r = await Engine.call('live', p, [p.data]).catch(() => null); if (!r || !on) continue; const pq = q; q = r.found ? r.quadN : null; paint();
-        const calm = q && pq && !r.again && r.motion < 3 && q.every((a, i) => Math.abs(a - pq[i]) < 0.02); steady = calm ? steady + 1 : 0;
-        if (!r.again && auto) info.textContent = steady >= 2 ? '그대로 잠깐 멈춰 주세요' : '종이 전체가 보이게 비춰 주세요'; if (auto && steady >= 5) await shot();
+        const still = q && pq && r.motion < 3 && q.every((a, i) => Math.abs(a - pq[i]) < 0.02); rest = still ? rest + 1 : 0;
+        // 한 장 찍은 뒤에는 종이가 바뀌었는지 글자까지 견줘 보고, 다른 종이일 때만 또 찍는다
+        if (r.motion >= 3 && shots.length) { moved = true; other = false; tries = 0; }
+        if (auto && !other && !shooting && rest >= 2 && (moved || !r.again) && tries < 3 && Date.now() > next) { const p2 = grab(v); tries++; const d = await Engine.call('liveOther', p2, [p2.data]).catch(() => null); next = Date.now() + 1200; if (!on || shooting) continue; other = d === null ? !r.again : d; if (other || tries > 2) moved = false; }
+        steady = still && other ? steady + 1 : 0;
+        if (other && auto) info.textContent = steady >= 2 ? '그대로 잠깐 멈춰 주세요' : '종이 전체가 보이게 비춰 주세요'; if (auto && steady >= 5) await shot();
       }
     })();
   });
@@ -330,13 +337,14 @@ async function framesOf(file, tell) {
     const mini = newCanvas(24, 24), mg = mini.getContext('2d', { willReadFrequently: true }), sign = () => { mg.drawImage(v, 0, 0, 24, 24); return mg.getImageData(0, 0, 24, 24).data; }, gap = (a, b) => { let d = 0; for (let n = 0; n < a.length; n++) d += Math.abs(a[n] - b[n]); return d / a.length; };
     await Engine.call('videoStart'); for (let t = 0; t < dur; t += step) { await seek(t); g.drawImage(v, 0, 0, c.width, c.height); seen.set(Math.round(t * 1000), sign()); const p = pixels(c); await Engine.call('videoAdd', { ...p, t: t * 1000 }, [p.data]); tell(`영상 살펴보는 중… ${Math.round(t / dur * 100)}%`); }
     // 되감으면 옛 장면이 그대로 남는 일이 있어서, 새로 열고 앞으로만 가며 꺼낸다
-    const ts = await Engine.call('videoEnd'), out = []; closeVideo(v); v = null; if (ts.length) v = await openVideo(url);
+    const ts = await Engine.call('videoEnd'), out = []; // 멈춘 곳마다 꺼내 앞 장과 견주고, 같은 종이면 더 또렷한 쪽만 남긴다
+    closeVideo(v); v = null; if (ts.length) v = await openVideo(url);
     for (const [n, t] of ts.entries()) {
       tell(`페이지 꺼내는 중… ${n + 1}/${ts.length}`); await seek(t / 1000); const want = seen.get(Math.round(t)); for (let k = 0; k < 15 && want && gap(sign(), want) > 4; k++) await wait(100);
-      const f = newCanvas(v.videoWidth, v.videoHeight); f.getContext('2d').drawImage(v, 0, 0); out.push(await toJpeg(f, 0.95)); dropCanvas(f);
+      const f = newCanvas(v.videoWidth, v.videoHeight); f.getContext('2d').drawImage(v, 0, 0); const p = grab(f), r = await Engine.call('videoPage', p, [p.data]); if (r === 'better') out.pop(); if (r !== 'same') out.push(await toJpeg(f, 0.95)); dropCanvas(f);
     }
     dropCanvas(c); dropCanvas(mini); return out;
-  } finally { if (v) closeVideo(v); URL.revokeObjectURL(url); }
+  } finally { if (v) closeVideo(v); URL.revokeObjectURL(url); Engine.call('videoDone').catch(() => {}); }
 }
 
 // ======================= 글자 읽기 (Tesseract, 폰 안에서) =======================

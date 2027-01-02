@@ -17,7 +17,9 @@ const scaleE = (e, k) => e && { top: E.scaleQ(e.top, k), right: E.scaleQ(e.right
 function out(m) { const r = E.toRgba(m); m.delete(); return r; }
 const img = (r) => [r, [r.data]];
 
-let video = null, live = { prev: null, shot: null };
+let video = null, live = { prev: null, shot: null, page: null };
+const freePage = (o) => { if (o && o.page) { o.page.delete(); o.page = null; } };
+const pageFrom = (a) => { const b = E.fromRgba(new Uint8Array(a.data), a.w, a.h, 1e9), p = E.pageOf(b); b.delete(); return p; };
 
 const H = {
   hello() { return [{ ok: true }, []]; },
@@ -56,11 +58,19 @@ const H = {
   },
   close() { closeCur(); return [{}, []]; },
   // ---- 동영상 ----
-  videoStart() { video = new E.VideoPages(); return [{}, []]; },
+  videoStart() { if (video) freePage(video.last); video = new E.VideoPages(); return [{}, []]; },
   videoAdd(a) { const m = new cv.Mat(a.h, a.w, cv.CV_8UC4); m.data.set(new Uint8Array(a.data)); video.add(a.t, m); m.delete(); return [{}, []]; },
-  videoEnd() { const p = video.finish(); video = null; return [p, []]; },
+  /** 멈춘 곳들의 시각. 이 순서대로 큰 장면을 videoPage 에 넣는다 */
+  videoEnd() { video.runs = video.finish(); video.last = null; return [video.runs.map((p) => p.t), []]; },
+  /** 멈춘 곳의 큰 장면을 앞 장과 글자까지 견준다: new | better | same */
+  videoPage(a) {
+    const p = video.runs.shift(); p.page = pageFrom(a); const r = E.VideoPages.judge(video.last, p);
+    if (r === 'same') freePage(p); else { freePage(video.last); video.last = p; }
+    return [r, []];
+  },
+  videoDone() { if (video) freePage(video.last); video = null; return [{}, []]; },
   // ---- 여러 장 촬영 화면 ----
-  liveStart() { live = { prev: null, shot: null }; return [{}, []]; },
+  liveStart() { freePage(live); live = { prev: null, shot: null, page: null }; return [{}, []]; },
   live(a) {
     const b = E.fromRgba(new Uint8Array(a.data), a.w, a.h, 1e9), d = E.detect(b), w = b.cols, h = b.rows; b.delete();
     const v = new E.VideoPages(), m = new cv.Mat(a.h, a.w, cv.CV_8UC4); m.data.set(new Uint8Array(a.data)); v.add(0, m); m.delete();
@@ -68,7 +78,13 @@ const H = {
     live.prev = tiny;
     return [{ quadN: E.normQ(d.quad, w, h), found: d.found && d.score >= 0.12, motion, again }, []];
   },
-  liveShot() { live.shot = live.prev; return [{}, []]; },
+  /** 방금 찍은 장면을 기억한다 */
+  liveShot(a) { live.shot = live.prev; freePage(live); if (a.data) live.page = pageFrom(a); return [{}, []]; },
+  /** 지금 보이는 종이가 방금 찍은 종이와 다른지 */
+  liveOther(a) {
+    const p = pageFrom(a), r = live.page && p ? E.pageDiffers(live.page, p) : null; if (p) p.delete();
+    return [r === null ? !(live.shot && live.prev && E.VideoPages.same(live.shot, live.prev)) : r, []];
+  },
 };
 
 self.onmessage = async (ev) => {

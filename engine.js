@@ -1,6 +1,6 @@
 /*
  * 모세스캔 보정 엔진 (웹)
- * 안드로이드 앱 모세스캔 build-16 의 core/*.kt 를 그대로 옮긴 것. 숫자(기준값)를 바꿀 때는 두 쪽을 함께 바꾼다.
+ * 안드로이드 앱 모세스캔의 core/*.kt (보정은 build-16, 동영상 장 고르기는 build-21) 를 그대로 옮긴 것. 숫자(기준값)를 바꿀 때는 두 쪽을 함께 바꾼다.
  * 화면과 상관없이 OpenCV(cv)만 있으면 돌아간다: 브라우저 작업자(worker.js)와 PC 시험(node) 둘 다.
  */
 (function (root) {
@@ -916,14 +916,66 @@
           if (!st[i]) { i++; continue; } let j = i; while (j + 1 < n && st[j + 1]) j++;
           if (s[j].t - s[i].t >= this.ms) {
             const c = j - i + 1, a = i + trunc(c * 0.1), b = max(a, j - trunc(c * 0.1)); let q = a; for (let k = a; k <= b; k++) if (s[k].sharp > s[q].sharp) q = k;
-            const last = picks[picks.length - 1], p = { timeMs: s[q].t, sharp: s[q].sharp, tiny: s[q].tiny };
-            if (last && VideoPages.same(last.tiny, p.tiny)) { if (p.sharp > last.sharp) picks[picks.length - 1] = p; } else picks.push(p);
+            picks.push({ t: s[q].t, sharp: s[q].sharp, tiny: s[q].tiny });
           }
           i = j + 1;
         }
-        return picks.map((p) => p.timeMs);
+        return picks;
+      }
+      /** 멈춘 곳마다 나온 장면을 순서대로 넣으면 앞 장과 견준다: 'new'(다른 종이) | 'better'(같은 종이, 더 또렷함) | 'same' */
+      static judge(last, p) {
+        if (!last) return 'new';
+        const r = last.page && p.page ? pageDiffers(last.page, p.page) : null, same = r === null ? VideoPages.same(last.tiny, p.tiny) : !r;
+        return !same ? 'new' : p.sharp > last.sharp ? 'better' : 'same';
       }
     }
+
+    // ======================= 같은 종이인지 글자까지 견주기 (PageCompare.kt) =======================
+    const PAGE = 960;
+    /** 긴 변 960 으로 맞춘 그림. 800 보다 작으면 글자를 못 견주므로 null */
+    function pageOf(bgr) { const L = max(bgr.cols, bgr.rows); if (L < 800) return null; return scope(() => { const k = PAGE / L; return L <= PAGE ? clone(bgr) : resize(bgr, round(bgr.cols * k), round(bgr.rows * k), cv.INTER_AREA); }); }
+    /** 두 장면을 겹쳐 놓고 글자를 견준 값. density = 다른 자국이 가장 몰린 곳의 비율, null = 글자가 너무 적어 못 견줌, inliers 만 있으면 겹쳐지지 않음 */
+    function comparePages(A, B) {
+      return scope(() => {
+        // 색 있는 글씨도 진하게 보이도록 세 색 가운데 가장 어두운 값
+        const dark = (m) => { const o = M(m.rows, m.cols, cv.CV_8U), s = m.data, d = o.data; for (let i = 0, j = 0; i < d.length; i++, j += 3) { const x = s[j] < s[j + 1] ? s[j] : s[j + 1]; d[i] = x < s[j + 2] ? x : s[j + 2]; } return o; };
+        const a = dark(A), b = dark(B), W = a.cols, H = a.rows, L = max(W, H), mine = [], own = (x) => { mine.push(x); return x; };
+        let Hm;
+        try {
+          const orb = own(new cv.ORB(2000)), none = M(), ka = own(new cv.KeyPointVector()), kb = own(new cv.KeyPointVector()), da = M(), db = M();
+          orb.detectAndCompute(a, none, ka, da); orb.detectAndCompute(b, none, kb, db); if (ka.size() < 30 || kb.size() < 30) return { density: null };
+          const bf = own(new cv.BFMatcher(cv.NORM_HAMMING, true)), dm = own(new cv.DMatchVector()); bf.match(db, da, dm); const n = dm.size(); if (n < 30) return { inliers: 0 };
+          const src = [], dst = []; for (let i = 0; i < n; i++) { const d = dm.get(i); src.push(kb.get(d.queryIdx).pt); dst.push(ka.get(d.trainIdx).pt); }
+          const inl = M(); Hm = reg(cv.findHomography(ptsF(src), ptsF(dst), cv.RANSAC, 3, inl)); const ni = inl.rows ? cv.countNonZero(inl) : 0;
+          if (Hm.rows !== 3 || ni < 40 || ni < n * 0.15) return { inliers: ni };
+        } finally { mine.forEach((x) => x.delete()); }
+        // 반으로 줄여 한 번 더 꼭 맞춘다
+        try {
+          const half = (m) => { const o = M(), f = resize(m, W * 0.5, H * 0.5, cv.INTER_AREA); f.convertTo(o, cv.CV_32F); return o; }, hb = (() => { const o = M(), f = resize(b, b.cols * 0.5, b.rows * 0.5, cv.INTER_AREA); f.convertTo(o, cv.CV_32F); return o; })();
+          const h = Hm.data64F, w = M(), v = m64(3, 3, [h[0], h[1], h[2] / 2, h[3], h[4], h[5] / 2, h[6] * 2, h[7] * 2, h[8]]); cv.invert(v, w, cv.DECOMP_LU); const w32 = M(); w.convertTo(w32, cv.CV_32F, 1 / w.data64F[8]);
+          cv.findTransformECC(half(a), hb, w32, cv.MOTION_HOMOGRAPHY, new cv.TermCriteria(cv.TermCriteria_EPS + cv.TermCriteria_COUNT, 60, 1e-5), M(), 3);
+          const x = M(), y = M(); w32.convertTo(x, cv.CV_64F); cv.invert(x, y, cv.DECOMP_LU); const g = y.data64F; Hm = m64(3, 3, [g[0], g[1], g[2] * 2, g[3], g[4], g[5] * 2, g[6] / 2, g[7] / 2, g[8]]);
+        } catch (e) { /* 더 못 맞추면 처음 맞춘 대로 */ }
+        const size = new cv.Size(W, H), lay = (m, f) => { const o = M(); cv.warpPerspective(m, o, Hm, size, f, cv.BORDER_CONSTANT, S()); return o; };
+        const valid = lay(M(b.rows, b.cols, cv.CV_8U, S(255)), cv.INTER_LINEAR); cv.erode(valid, valid, kern(21, 21));
+        // 빛과 그림자를 고르게
+        const flat = (g) => { const bg = resize(morph(g, M(), cv.MORPH_DILATE, kern(7, 7)), W / 4, H / 4, cv.INTER_AREA), o = M(); cv.GaussianBlur(bg, bg, Z(0, 0), L / 240); cv.divide(g, resize(bg, W, H, cv.INTER_LINEAR), o, 220); return o; };
+        let fa = flat(a), fb = flat(lay(b, cv.INTER_LINEAR));
+        // 한쪽만 흐리면 또렷한 쪽을 그만큼 흐리게
+        const crisp = (x) => { const l = M(), me = M(), sd = M(); cv.Laplacian(x, l, cv.CV_32F); cv.meanStdDev(l, me, sd, valid); return sd.data64F[0] ** 2; }, blur = (x, s) => { const o = M(); cv.GaussianBlur(x, o, Z(0, 0), s); return o; };
+        const va = crisp(fa), vb = crisp(fb);
+        if (max(va, vb) > 1.3 * min(va, vb)) { const x = va > vb ? fa : fb; let y = x; for (const s of [0.5, 0.7, 0.9, 1.2, 1.5, 1.9, 2.4, 3]) { y = blur(x, s); if (crisp(y) <= min(va, vb)) break; } if (va > vb) fa = y; else fb = y; }
+        fa = blur(fa, 1); fb = blur(fb, 1);
+        const d = M(), t = M(); cv.absdiff(fa, fb, d); cv.threshold(d, t, 60, 255, cv.THRESH_BINARY); cv.bitwise_and(t, valid, t);
+        // 지나가는 손은 뺀다
+        const skin = (m) => { const h = M(), o = M(); cv.cvtColor(m, h, cv.COLOR_BGR2HSV); cv.inRange(h, M(h.rows, h.cols, h.type(), S(0, 40, 80, 0)), M(h.rows, h.cols, h.type(), S(25, 170, 255, 255)), o); cv.dilate(o, o, kern(9, 9)); cv.bitwise_not(o, o); cv.bitwise_and(t, o, t); };
+        skin(A); skin(lay(B, cv.INTER_LINEAR));
+        const f = M(), box = M(); t.convertTo(f, cv.CV_32F, 1 / 255); cv.boxFilter(f, box, cv.CV_32F, Z(max(3, L * 0.05), max(3, L * 0.02))); let top = 0; const bd = box.data32F, vd = valid.data; for (let i = 0; i < bd.length; i++) if (vd[i] && bd[i] > top) top = bd[i];
+        return { inliers: 1, density: top };
+      });
+    }
+    /** true = 다른 종이, false = 같은 종이, null = 모름 */
+    function pageDiffers(a, b) { const r = comparePages(a, b); return r.density === null ? null : r.density === undefined ? true : r.density >= 0.015; }
 
     // ---------- 그림 넣고 빼기 ----------
     function fromRgba(data, w, h, maxSide) {
@@ -932,7 +984,7 @@
     function limit(m, maxSide) { const k = max(m.cols, m.rows); if (k <= maxSide) return m; const s = maxSide / k; return resize(m, m.cols * s, m.rows * s, cv.INTER_AREA); }
     function toRgba(bgr) { return scope(() => { const r = M(); cv.cvtColor(bgr, r, cv.COLOR_BGR2RGBA); return { w: r.cols, h: r.rows, data: new Uint8ClampedArray(r.data).buffer }; }); }
 
-    return { detect, process, skew, mosaic, VideoPages, fromRgba, toRgba, limit, resize, scaleQ, normQ, fromNormQ, fullQuad, scope, free };
+    return { detect, process, skew, mosaic, VideoPages, pageOf, comparePages, pageDiffers, fromRgba, toRgba, limit, resize, scaleQ, normQ, fromNormQ, fullQuad, scope, free };
   }
 
   if (typeof module === 'object' && module.exports) module.exports = createEngine; else root.createEngine = createEngine;
